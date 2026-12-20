@@ -325,6 +325,10 @@ body:not(.mecha) :is(#gearPanel,#gearReadout,#beamSight){display:none}
 #beamSight:after{transform:translate(-50%,-50%) rotate(90deg);background:none}
 #beamSight.lock{color:#ffb349;border-width:2px}#beamSight.hit{color:#ff4f4f;box-shadow:0 0 14px currentColor}
 @media(max-width:1000px),(pointer:coarse){
+ .mecha #mapmini{top:166px;bottom:auto;left:12px}
+ .mecha #mini{width:63px;height:63px}
+ .mecha #mechInfo{top:63px;left:auto;right:12px;font-size:10px;padding:10px 9px;gap:6px}
+ .mecha #mechInfo b{font-size:14px}
  #gearPanel{bottom:auto;top:118px;gap:2px;padding:4px;border-radius:13px}
  #gearReadout{top:70px;left:12px;max-width:calc(100vw - 245px);font-size:11px;padding:6px 8px}
  #gearPanel button{font-size:12px;gap:2px;padding:0 7px;height:32px}
@@ -335,16 +339,18 @@ body:not(.mecha) :is(#gearPanel,#gearReadout,#beamSight){display:none}
  #gearPanel{width:calc(100vw - 18px);justify-content:space-between}
  #gearPanel button{padding:0 3px;flex:auto;font-size:clamp(10px,2.9vw,12px)}
  #gearReadout{top:65px;font-size:10px;max-width:36vw}
+ .mecha #mechInfo{max-width:56vw}
  .mecha #mechInfo{gap:5px;padding:10px 8px;font-size:9px}
  .mecha #mechInfo b{font-size:13px}
- .mecha #mechNav button{padding:0 10px;font-size:12px}
+ .mecha #mechNav button{padding:0 clamp(5px,2vw,10px);font-size:12px}
  .mecha #msg{top:24%;white-space:normal;width:max-content;font-size:12px}
 }
-@media(max-width:355px){#gearPanel{top:145px}#gearReadout{top:99px;left:5px;max-width:31vw}}
+@media(max-width:355px){.mecha #mechInfo{top:98px}.mecha #mapmini{top:194px}#gearPanel{top:145px}#gearReadout{top:99px;left:5px;max-width:31vw}}
 @media(max-height:530px) and (orientation:landscape){
  #gearPanel{top:58px;left:12px;transform:none}
  #gearReadout{top:105px}
  .mecha #mechInfo{top:104px}
+ .mecha #mapmini{display:none}
  .mecha #mechNav button{padding:0 7px}
 }
 </style></head><body>
@@ -366,7 +372,7 @@ body:not(.mecha) :is(#gearPanel,#gearReadout,#beamSight){display:none}
  <button data-mech="KeyN"><kbd>N</kbd>陪练</button>
 </div>
 <div id="gearReadout"></div>
-<div id="mechNav"><button id="mechTrigger">开火 <kbd>R</kbd></button><button data-mech="KeyE">瞄准 <kbd>E</kbd></button><button id="mechCamera"><span id="mechView">正面</span> <kbd>V</kbd></button><button id="mechFlight"><span id="flightLabel">起飞</span> <kbd>F</kbd></button><button id="mechExit"><span id="exitLabel">收起</span> <kbd>Z</kbd></button></div>
+<div id="mechNav"><button id="mechTrigger">开火 <kbd>R</kbd></button><button data-mech="KeyE">瞄准 <kbd>E</kbd></button><button id="mechCamera"><span id="mechView">正面</span> <kbd>V</kbd></button><button id="mechFlight"><span id="flightLabel">起飞</span> <kbd>F</kbd></button><button id="mechRepair" title="复原建筑并清除弹道">复原 <kbd>U</kbd></button><button id="mechExit"><span id="exitLabel">收起</span> <kbd>Z</kbd></button></div>
 <div id="ret"></div>
 <div id="dash" hidden><span id="carStatus"></span><span><strong id="kmh">00</strong> km/h</span><button id="speedDown" aria-label="调低限速">−</button><span>限速 <b id="speedLimit">30</b></span><button id="speedUp" aria-label="调高限速">+</button><button id="brake">刹车</button></div><button id="mapmini" title="打开校园地图 (M)"><canvas width="320" height="320" id="mini"></canvas></button>
 <div id="keys"><button class="chip" id="mapbt"><kbd>M</kbd> 地图</button><button id="fly" class="chip"><kbd>F</kbd> 飞行</button><button id="snap" class="chip"><kbd>P</kbd> 拍照</button><button id="help" class="chip"><kbd>?</kbd> 操作</button></div>
@@ -9274,6 +9280,36 @@ quality(fidelity,false);
 // Static campus geometry, shadow passes, navigation and the rangefinder share the same zones.
 // Positive w cuts a vertical footprint. Negative w cuts a sphere about the chosen surface.
 const blast=(()=>{
+ // The suit erases arcade building sections only. One persistent byte per tile
+ // keeps rapid fire independent of both the rocket decal ring and the orbital pits.
+ const tiles=new Uint8Array(720*512);
+ const damageMap=new T.DataTexture(tiles,720,512,T.RedFormat,T.UnsignedByteType);
+ damageMap.magFilter=damageMap.minFilter=T.NearestFilter;damageMap.needsUpdate=true;
+ let sections=0;
+ function broken(x,z){
+  return sections>0&&x>=-470&&x<250&&z>=-265&&z<247&&tiles[(floor(z)+265)*720+floor(x)+470]===255
+ }
+ function disassemble(p,r,span){
+  let changed=false;
+  const [x0,x1,z0,z1]=span||[p.x,p.x,p.z,p.z];
+  for(let j=max(-265,floor(z0-r-2));j<=min(246,floor(z1+r+2));j++){
+   for(let i=max(-470,floor(x0-r-2));i<=min(249,floor(x1+r+2));i++){
+    const k=(j+265)*720+i+470,x=i+.5,z=j+.5;
+    // Clip the cut to the actual slab ends, retaining the round contact mark.
+    const over=x1>x0?max(x0-x,x-x1):max(z0-z,z-z1);
+    const d=span?min(hypot(x-p.x,z-p.z),max(hypot(x-clamp(x,x0,x1),z-clamp(z,z0,z1)),r-1.26+over)):hypot(x-p.x,z-p.z);
+    const amount=d<=r?255:d<r+1.3?floor(155*(r+1.3-d)/1.3):0;
+    if(amount<=tiles[k])continue;
+    if(amount===255){sections++;changed=true}
+    tiles[k]=amount
+   }
+  }
+  damageMap.needsUpdate=true;renderer.shadowMap.needsUpdate=true;return changed
+ }
+ function rebuild(){
+  if(!sections)return;
+  tiles.fill(0);sections=0;damageMap.needsUpdate=true;renderer.shadowMap.needsUpdate=true
+ }
  const capacity=16, zones=[], fields={value:Array.from({length:capacity},()=>new T.Vector4())};
  const count={value:0},focus={value:new T.Vector4()},treated=new WeakSet();
  const header=`
@@ -9365,8 +9401,8 @@ const blast=(()=>{
  }
  // If the camera starts inside a cut wall, keep its surviving far side solid.
  function obstacle(start,delta,lo,hi){
-  if(!zones.length)return lo;
-  const open=t=>contains(start.x+delta.x*t,start.y+delta.y*t,start.z+delta.z*t);
+  if(!zones.length&&!sections)return lo;
+  const open=t=>broken(start.x+delta.x*t,start.z+delta.z*t)||contains(start.x+delta.x*t,start.y+delta.y*t,start.z+delta.z*t);
   if(!open(lo))return lo;
   let a=lo;
   for(let i=1;i<=12;i++){
@@ -9509,7 +9545,7 @@ const blast=(()=>{
   for(const o of zones){scene.remove(o.floor);o.floor.geometry.dispose();o.floor.material.dispose()}
   zones.length=count.value=0;renderer.shadowMap.needsUpdate=true
  }
- return {focus:focus.value,contains,cleared,height,decorate,obstacle,create,expand,clear,get size(){return zones.length},get full(){return zones.length>=capacity}}
+ return {damageMap,broken,disassemble,rebuild,get sections(){return sections},focus:focus.value,contains,cleared,height,decorate,obstacle,create,expand,clear,get size(){return zones.length},get full(){return zones.length>=capacity}}
 })();
 
 // Lock an in-game point first. Settings stay editable until the explicit second action.
@@ -9614,9 +9650,11 @@ function splitFrame(geo){
  for(const i of [44183,125923,264095,144744,156286,147612,125453,78792,113307,214454,138957,166831,76236,64557,145352])slot[root(i)]=8;
  for(const i of [61668,126847,264011,240606,214060,99714,96377,61820,55292,136554,32867,226637,177222,45968])slot[root(i)]=9;
  for(const i of [55504,9949,115653,97692,8195,258030,76972,187298])slot[root(i)]=10;
+ // Replace the two cast-in handles with moving hilts on the same hardpoints.
+ for(const i of [165568,134193,159634,159658])slot[root(i)]=11;
  for(let i=0;i<count;i++)slot[i]=slot[root(i)];
  const gun=new T.BufferGeometry(),gunIds=[];let n=0;
- for(let i=0;i<ids.length;i++){const v=ids[i];if(slot[v]===10)gunIds.push(v);else ids[n++]=v}
+ for(let i=0;i<ids.length;i++){const v=ids[i];if(slot[v]===10)gunIds.push(v);else if(slot[v]!==11)ids[n++]=v}
  for(const attr of ['position','normal','uv'])gun.setAttribute(attr,geo.attributes[attr]);
  gun.setIndex(gunIds);geo.setIndex(new T.BufferAttribute(ids.slice(0,n),1));
  return {slot,gun}
@@ -9662,10 +9700,15 @@ function makeGear(rig,hull,H,gunPaint,top){
   put(rod,dark,port,0,0,0,.096,.398,.096);
   put(rod,ash,port,0,.18,0,.11,.09,.11);
   bores.push(put(rod,orange,port,0,.23,0,.058,.02,.058));
-  const dock=attach(hull,s*1.38,2.03,.58);
-  put(unit,ash,dock,0,0,0,.45,.49,.56);
-  const sword=attach(dock);sword.name='肩部双刃光束军刀';
-  put(rod,dark,sword,0,0,0,.123,1.24,.123);
+  const dock=attach(hull,s*1.19,3.07,.36);
+  const socket=attach(hull,s*.996,2.53,.28);
+  socket.rotation.z=-s*.335;
+  put(rod,ash,socket,0,0,0,.226,.48,.226);
+  put(rod,dark,socket,0,.183,0,.23,.16,.23);
+  put(rod,ice,socket,0,.265,0,.21,.035,.21);
+  const sword=attach(hull);sword.name='肩部双刃光束军刀';
+  put(rod,pale,sword,0,0,0,.112,1.24,.112);
+  for(let j=-2;j<=2;j++)put(rod,ash,sword,0,j*.121,0,.117,.021,.117);
   for(const a of [-1,1]){
    put(rod,pale,sword,0,a*.52,0,.17,.34,.17);
    put(rod,red,sword,0,a*.61,0,.187,.09,.187);
@@ -9675,8 +9718,9 @@ function makeGear(rig,hull,H,gunPaint,top){
   for(const [dir,len] of [[1,4.55],[-1,1.26]]){
    const half=attach(blade,0,dir*.72,0);if(dir<0)half.rotation.z=PI;
    // A flattened diamond cross section with two luminous cutting edges.
-   for(const [w,m] of [[.335,pinkGlow],[.204,pink],[.128,white]]){
+   for(const [w,m] of [[.355,pinkGlow],[.218,pink],[.102,white]]){
     const tip=put(new T.CylinderGeometry(w*.035,w,len,4),m,half,0,len/2,0,1,1,.52);
+    if(m===white)tip.scale.z=1.38;
     tip.renderOrder=m===pinkGlow?3:1
    }
   }
@@ -9706,6 +9750,13 @@ function makeGear(rig,hull,H,gunPaint,top){
   fragmentShader:'varying vec3 p;varying float edge;uniform float t,flash;void main(){float rim=pow(clamp(edge,0.,1.),3.);float sweep=smoothstep(.95,1.,cos(p.y*8.-t*3.));float a=.018+.415*rim+.072*sweep+.16*flash;gl_FragColor=vec4(.11+flash*.38,.78+rim*.22,1.,a);}'});
  const shell=put(new T.SphereGeometry(1,48,32),shieldMat,rig,0,0,0,4.74,4.26,5.32);
  shell.name='光束屏障';shell.visible=false;
+ // Rings peel away from the barrier when the suit crosses into supersonic flight.
+ const slip=attach(rig);
+ const wakes=Array.from({length:3},(_,j)=>{
+  const m=halo(0x64defe),o=put(ring,m,slip,0,0,0,1);
+  return {m,o,j}
+ });
+ let sonic=false;
  const pulse=attach(rig,0,0,0,new T.PointLight(0x4be9ff,0,10));
  // Beam segments, rings, impact flares and missile ribbons use fixed-size pools.
  function line(){const o=put(rod,ice,world,0,0,0,1);o.visible=false;return o}
@@ -9717,7 +9768,7 @@ function makeGear(rig,hull,H,gunPaint,top){
  const traces=Array.from({length:28},()=>({a:line(),b:line(),life:0}));
  const flares=Array.from({length:24},()=>{
   const g=attach(world);g.visible=false;
-  const o=put(orb,amberGlow,g,0,0,0,.65),loop=put(ring,ice,g,0,0,0,1);
+  const o=put(orb,amberGlow,g,0,0,0,.65),loop=put(ring,halo(0x92efff),g,0,0,0,1);
   return {g,o,loop,life:0}
  });
  let tr=0,fl=0;
@@ -9728,7 +9779,7 @@ function makeGear(rig,hull,H,gunPaint,top){
  }
  function spark(at,size=1,blue=false){
   const f=flares[fl++%flares.length];f.g.visible=true;f.g.position.copy(at);f.g.quaternion.copy(camera.quaternion);
-  f.o.material=blue?blueGlow:amberGlow;f.loop.material=blue?ice:orange;
+  f.o.material=blue?blueGlow:amberGlow;f.loop.material.color.copy(blue?ice.color:orange.color);
   f.life=f.ttl=.115+size*.04;f.size=size;f.g.scale.setScalar(.08)
  }
  function tone(from,to,duration=.105,vol=.08,type='triangle'){
@@ -9754,7 +9805,8 @@ function makeGear(rig,hull,H,gunPaint,top){
   put(orb,orange,g,0,0,0,.23);put(orb,amberGlow,g,0,0,0,.55);
   return {g,v:new V(),life:0}
  });
- let mode,aimLock,training,shield,armor,score,blocks,intercepts,blink,flash,cool,fire,raise,slash,parity,dash,dashWait,salvo,ammo,reload,pending,altShot,stun;
+ let wallDelay=0,wallNotice=0;
+ let drawAmount,mode,aimLock,training,shield,armor,score,blocks,intercepts,blink,flash,cool,fire,raise,slash,parity,dash,dashWait,salvo,ammo,reload,pending,altShot,stun;
  const controls=[...document.querySelectorAll('[data-mech]')],sight=$('beamSight');
  function paintKeys(){
   for(const el of controls){
@@ -9764,16 +9816,26 @@ function makeGear(rig,hull,H,gunPaint,top){
   $('mechTrigger').firstChild.nodeValue=mode===2?'挥刀 ':'开火 '
  }
  function clear(){
-  world.visible=shell.visible=false;sight.hidden=true;
+  world.visible=shell.visible=slip.visible=sonic=false;sight.hidden=true;
   for(const r of rounds){r.dart.visible=false;r.path=[];for(const l of r.lines)l.visible=false}
   for(const d of traces){d.a.visible=d.b.visible=false;d.life=0}
   for(const f of flares){f.g.visible=false;f.life=0}
   for(const d of [...bots,...shots])d.g.visible=false;
   pulse.intensity=0
  }
+ function disarm(){
+  // Cancel lingering effects too, so repair cannot be undone by a round in flight.
+  for(const r of rounds){r.dart.visible=false;r.wall=false;r.target=null;r.path=[];for(const l of r.lines)l.visible=false}
+  for(const b of bays)b.visible=true;
+  for(const d of traces){d.a.visible=d.b.visible=false;d.life=0}
+  for(const f of flares){f.g.visible=false;f.life=0}
+  for(const k of ['KeyR','FireMouse','FireTouch'])keys.delete(k);
+  pending=false;salvo=reload=slash=dash=dashWait=fire=wallNotice=wallDelay=blink=pulse.intensity=0;
+  ammo=10;paintKeys()
+ }
  function reset(){
-  clear();world.visible=true;mode=1;armor=100;ammo=10;
-  training=shield=aimLock=pending=false;
+  wallNotice=wallDelay=0;clear();world.visible=true;mode=1;armor=100;ammo=10;
+  training=shield=aimLock=pending=false;drawAmount=0;
   score=blocks=intercepts=blink=flash=cool=fire=raise=slash=parity=dash=dashWait=salvo=reload=altShot=stun=0;
   for(const b of bays)b.visible=true;
   paintKeys()
@@ -9782,22 +9844,23 @@ function makeGear(rig,hull,H,gunPaint,top){
   if(k==='KeyR'||k==='FireMouse'||k==='FireTouch'){
    keys.add(k);pending=true;return true
   }
-  if(k==='AimMouse'){keys.add(k);mode=1}
+  if(k==='AimMouse'){keys.add(k);mode=1;aimLock=false;slash=0}
   else if(/^((Digit)|(Numpad))[123]$/.test(k)){
-   mode=Number(k.at(-1));aimLock=false;slash=0
+   mode=Number(k.at(-1));aimLock=false;slash=0;pending=false;
+   if(mode===2)tone(175,1160,.26,.12)
   }else if(k==='KeyE'){mode=1;aimLock=!aimLock}
   else if(k==='KeyB'||k==='Digit5'||k==='Numpad5'){
    shield=!shield;flash=shield?.7:0;tone(shield?160:510,shield?780:90,.27);
-   if(shield)toast('光束屏障 · 抵挡光弹，飞行时按住 Shift + W 加速',1800)
+   if(shield)toast(coarse?'屏障开启 · 空中向前推摇杆并按住加速':'光束屏障 · 飞行时按住 Shift + W 加速',1500)
   }else if(k==='KeyN'){
-   training=!training;armor=100;stun=score=blocks=intercepts=0;
+   disarm();training=!training;armor=100;stun=score=blocks=intercepts=0;
    for(const d of [...bots,...shots]){d.g.visible=false;d.wait=0}
-   toast(training?'陪练已启动 · 准星变金时锁定靶机':'已结束陪练',1200)
+   toast(training?'陪练开启 · 建筑保护中':'已关闭陪练 · 建筑可破坏',1400)
   }else if(k==='KeyX'){
    if(dashWait>0||stun>0)return true;
    dash=.42;dashWait=1.55;mode=1;aimLock=false;slash=0;tone(95,820,.44,.19);spark(rig.position,3,true)
   }else if(k==='Digit4'||k==='Numpad4'){
-   if(ammo!==10||stun>0)return true;
+   if(salvo>0||ammo!==10||stun>0)return true;
    salvo=.001;tone(420,1380,.22)
   }else return false;
   paintKeys();return true
@@ -9807,11 +9870,12 @@ function makeGear(rig,hull,H,gunPaint,top){
  trigger.onlostpointercapture=()=>keys.delete('FireTouch');
  for(const el of controls)el.onclick=()=>mech.input(el.dataset.mech);
  cv.addEventListener('contextmenu',e=>{if(rig.visible)e.preventDefault()});
- cv.addEventListener('pointerdown',e=>{
-  if(!rig.visible||popup||e.pointerType!=='mouse')return;
+ // Mouse events report both buttons even when the other is already held.
+ cv.addEventListener('mousedown',e=>{
+  if(!rig.visible||popup||e.sourceCapabilities?.firesTouchEvents||coarse&&!e.sourceCapabilities)return;
   if(e.button===0)mech.input('FireMouse');if(e.button===2)mech.input('AimMouse')
  });
- addEventListener('pointerup',e=>{if(e.button===0)keys.delete('FireMouse');if(e.button===2)keys.delete('AimMouse')});
+ addEventListener('mouseup',e=>{if(e.button===0)keys.delete('FireMouse');if(e.button===2)keys.delete('AimMouse')});
  document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement){keys.delete('FireMouse');keys.delete('AimMouse')}});
  function hurt(d,hp){
   if(!d||!d.g.visible)return;
@@ -9822,7 +9886,7 @@ function makeGear(rig,hull,H,gunPaint,top){
  function spawn(d){
   const i=d.i;
   const f=new V(sin(P.yaw),0,-cos(P.yaw)),r=new V(cos(P.yaw),0,sin(P.yaw));
-  const range=[18,23,25,13][i],off=[2.6,-9,12,-4][i];
+  const range=[18,23,25,13][i],off=[3.15,-9,12,-4][i];
   d.home.copy(rig.position).addScaledVector(f,range).addScaledVector(r,off);
   d.home.y+=clamp(Math.tan(P.pitch)*(range+13)+1.5,-2,9)+[0,4,6,2][i];
   d.home.y=max(d.home.y,top(d.home.x,d.home.z,1)+2.25);
@@ -9860,12 +9924,38 @@ function makeGear(rig,hull,H,gunPaint,top){
   }
  }
  // Reticle ray and the suit share the same view direction, including camera lift near roofs.
- function aimPoint(){
+ function damage(at,radius){
+  if(training||!at)return false;
+  if(!frog.breakWall(at,radius))return false;
+  wallNotice=.88;blink=.14;spark(at,min(3,radius*.58),true);return true
+ }
+ function slashWall(){
+  const heading=forward.clone().applyQuaternion(rig.quaternion);
+  const reach=dash?8.85:7.8;
+  const turns=dash?[0,.32,-.32]:[0,.55,-.55,.96,-.96];
+  for(const a of turns){
+   const dir=heading.clone().applyAxisAngle(axis,a);
+   dir.y=clamp(P.pitch,-.62,.62);dir.normalize();
+   const contact=frog.traceWall(rig.position,dir,reach);
+   if(contact&&damage(contact,dash?6.65:5.25)){
+    wallDelay=dash?.11:.39;return
+   }
+  }
+  wallDelay=.045
+ }
+ function aimPoint(cast){
   const origin=camera.position,dir=camera.getWorldDirection(new V());
   let range=178,target=null;
+  // A roof height alone cannot identify visible walls, windows or empty arches.
+  // Use the campus triangle index on each shot, starting clear of the chase camera.
+  if(!training&&cast){
+   const start=origin.clone().addScaledVector(dir,max(0,origin.distanceTo(rig.position)-1.8));
+   const wall=frog.traceWall(start,dir,range);
+   if(wall)return {pos:wall,target:null,wall:true}
+  }
   for(let j=max(2,origin.distanceTo(rig.position)-2);j<range;j+=.95){
    const p=origin.clone().addScaledVector(dir,j);
-   if(p.y<top(p.x,p.z,0)){range=j;break}
+   if(p.y<(!training&&cast?ground(p.x,p.z,.05):top(p.x,p.z,0))){range=j;break}
   }
   let best=Infinity;
   for(const d of bots){
@@ -9884,6 +9974,7 @@ function makeGear(rig,hull,H,gunPaint,top){
     const i=10-ammo,n=(i%2)*5+floor(i/2),r=rounds[n],targets=bots.filter(d=>d.g.visible);
     r.from=point(bays[n]);bays[n].visible=false;r.dart.visible=true;r.dart.position.copy(r.from);
     r.target=i<2&&aim.target?aim.target:targets[i%targets.length];r.goal=aim.pos.clone();
+    r.wall=!training&&!!aim.wall;
     r.delta=new V(r.s*(6+r.j*1.28),5+r.j*1.93,5.4).applyQuaternion(rig.quaternion);
     r.progress=0;r.duration=.86+r.j*.127;r.path=[r.from.clone()];
     tone(276+i*42,980,.14,.08);ammo--;salvo=ammo?.095:0;if(!ammo)reload=7.5;
@@ -9909,32 +10000,36 @@ function makeGear(rig,hull,H,gunPaint,top){
    }
    if(u===1){
     r.dart.visible=false;for(const l of r.lines)l.visible=false;
-    spark(p,1.95,true);hurt(r.target,67);tone(166,51,.24,.126)
+    if(r.wall)damage(p,6.25+r.j*.86);
+    else{spark(p,1.95,true);hurt(r.target,67)}
+    tone(166,51,.24,.126)
    }
   }
-  $('pods').textContent=reload>0?Math.ceil(reload)+'s':String(ammo)
+  const count=reload>0?Math.ceil(reload)+'s':String(ammo);
+  if($('pods').textContent!==count)$('pods').textContent=count
  }
  function poseWeapons(dt,step,aim,shooting){
   const swinging=mode===2,holstered=swinging||dash>0||mode===3;
   const hold=mode===1&&!dash&&(shooting||fire>0||aimLock||key('AimMouse'));
   raise=mix(raise,hold?1:0,1-Math.exp(-dt*18));
+  drawAmount=dash?0:clamp(drawAmount+(swinging?1:-1)*dt*4.4,0,1);
   const ax=clamp(P.pitch,-1.25,1.1),swing=sin(PI*slash/.49);
   for(let i=0;i<2;i++){
    const a=arms[i],{s,dock,sword,blade}=sabers[i];
    const armLift=swinging?.64+.79*swing:i===0?raise*(1.38+ax*.67):raise*.33;
    a.rotation.set(armLift+.104*s*step-(dash?.23:0),0,s*(swinging?.39:.095),'ZXY');
-   const dest=swinging?palms[i]:dock;
-   if(sword.parent!==dest){dest.add(sword);sword.position.set(0,0,0)}
-   sword.rotation.set(0,0,0);
-   let dir;
-   if(dash)dir=new V(.15*s,.012,-1);
-   else if(swinging)dir=new V(s*(.72-1.68*swing),.39+(i===parity?.53:-.53)*swing,-.62-swing);
-   if(dir){
-    dir.normalize().applyQuaternion(hull.getWorldQuaternion(new T.Quaternion()));
-    orient(sword,dir.applyQuaternion(unitWorld(dest).invert()))
-   }else sword.rotation.z=-.31*s;
-   blade.visible=!!dir;
-   blade.scale.y=dash?1.38:1+.23*swing
+   const draw=drawAmount*drawAmount*(3-2*drawAmount),arc=sin(PI*draw);
+   sword.position.copy(dock.position);
+   if(draw){
+    sword.position.lerp(hull.worldToLocal(point(palms[i])),draw);
+    sword.position.x+=s*1.54*arc;sword.position.y+=arc*1.39;
+   }
+   const dir=new V(s*.33,1,.09);
+   if(dash)dir.set(.43*s,.115,-1);
+   else if(draw)dir.lerp(new V(s*(.89-1.94*swing),.45+(i===parity?.48:-.48)*swing,-.59-swing),draw);
+   orient(sword,dir.normalize());
+   blade.visible=!!dash||draw>.65;
+   blade.scale.y=dash?1.38:(1+.23*swing)*clamp((draw-.65)/.35,0,1)
   }
   grip.visible=!holstered;
   const to=aim.pos.clone().sub(point(grip)).normalize().applyQuaternion(unitWorld(palms[0]).invert());
@@ -9949,23 +10044,36 @@ function makeGear(rig,hull,H,gunPaint,top){
   for(const f of flares)if(f.g.visible){
    const u=1-(f.life-=dt)/f.ttl;
    f.g.scale.setScalar(max(.01,f.size*(1-(1-u)**3)));
-   f.o.scale.setScalar(max(.001,.95*(1-u)));f.g.visible=u<1
+   f.o.scale.setScalar(max(.001,.95*(1-u)));f.loop.material.opacity=.94*max(0,1-u*u);f.g.visible=u<1
   }
   flash=max(0,flash-2.6*dt);blink=max(0,blink-dt);cool=max(0,cool-dt);fire=max(0,fire-dt);
   stun=max(0,stun-dt);slash=max(0,slash-dt);dashWait=max(0,dashWait-dt);
   if(dash>0&&(dash=max(0,dash-dt))===0)paintKeys();
   shell.visible=shield;shieldMat.uniforms.t.value=t;shieldMat.uniforms.flash.value=flash;
-  shell.scale.z=5.32+min(5,hypot(P.vx,P.vz)/55);
+  const speed=hypot(P.vx,P.vz);
+  shell.scale.z=5.32+min(4.2,speed/61);
+  if(!sonic&&shield&&speed>343){tone(153,39,.42,.3);flash=.95}
+  sonic=shield&&speed>343;slip.visible=shield&&speed>106;
+  if(slip.visible){
+   for(const {m,o,j} of wakes){
+    const u=(t*2.8+j/3)%1;
+    o.position.z=-3+11*u;o.scale.setScalar(3.85+u*1.88);
+    m.opacity=.31*sin(u*PI)*min(1,(speed-106)/200)
+   }
+  }
   if(training)trainingTick(dt,t);
-  const aim=aimPoint(),shooting=!stun&&!dash&&!front&&(pending||key('KeyR')||key('FireTouch')||key('FireMouse'));
+  wallDelay=max(0,wallDelay-dt);wallNotice=max(0,wallNotice-dt);
+  const shooting=!stun&&!dash&&!front&&(pending||key('KeyR')||key('FireTouch')||key('FireMouse'));
+  const aim=aimPoint((shooting&&!cool&&mode!==2)||(salvo>0&&salvo<=dt));
   if(shooting&&!cool){
-   if(mode===2){slash=.49;cool=.525;parity=1-parity;tone(765,62,.34,.185);pending=false}
+   if(mode===2&&drawAmount>.9){slash=.49;cool=.525;parity=1-parity;tone(765,62,.34,.185);pending=false}
    else if(mode===1)fire=.32
   }
   poseWeapons(dt,step,aim,shooting);
   if(shooting&&!cool&&(mode===3||mode===1&&raise>.78)){
    const rapid=mode===3,start=point(rapid?bores[altShot++%2]:muzzle),end=aim.pos;
    if(rapid&&end.distanceTo(start)>46)end.sub(start).setLength(46).add(start);
+   else if(aim.wall)damage(end,rapid?1.45:4.45);
    else hurt(aim.target,rapid?14:68);
    beam(start,end,rapid);spark(end,rapid?.42:1.06,!rapid);spark(start,rapid?.34:.68,true);
    pulse.position.copy(rig.worldToLocal(start.clone()));pulse.intensity=rapid?5:21;
@@ -9973,6 +10081,7 @@ function makeGear(rig,hull,H,gunPaint,top){
    pending=false;cool=rapid?.058:.123
   }
   if(dash||slash>.12&&slash<.43){
+   if(!training&&!wallDelay)slashWall();
    for(const d of bots){
     if(!d.g.visible)continue;
     const p=d.g.position.clone().sub(rig.position);
@@ -9981,10 +10090,11 @@ function makeGear(rig,hull,H,gunPaint,top){
   }
   volley(dt,aim);
   sight.hidden=front;sight.classList.toggle('lock',!!aim.target);sight.classList.toggle('hit',blink>0);
-  $('gearReadout').textContent=training?'装甲 '+armor+'  ·  击落 '+score+'  ·  拦截 '+intercepts+'  ·  抵挡 '+blocks:
-   dash?'肩刀突击':shield?'光束屏障已展开':mode===1?(aimLock||key('AimMouse')?'步枪瞄准':'光束步枪'):mode===2?'双刀出鞘':'火神炮 · 自动拦截'
+  const readout=training?'装甲 '+armor+'  ·  击落 '+score+'  ·  拦截 '+intercepts+'  ·  抵挡 '+blocks:
+   wallNotice?'建筑命中 · 已破坏':dash?'肩刀突击':shield?'光束屏障已展开':mode===1?(aimLock||key('AimMouse')?'步枪瞄准':'光束步枪'):mode===2?'双刀出鞘':'火神炮 · 自动拦截';
+  if($('gearReadout').textContent!==readout)$('gearReadout').textContent=readout
  }
- return {reset,tick,clear,input,get aim(){return aimLock||key('AimMouse')},get dash(){return dash},get shield(){return shield}}
+ return {reset,tick,clear,disarm,input,get aim(){return aimLock||key('AimMouse')},get dash(){return dash},get shield(){return shield}}
 }
 
 // The supplied asset faces +X. In flight local -Z is forward and Y is up.
@@ -9996,7 +10106,7 @@ const mech=(()=>{
   'c=mix(c,low,flightHaze*(1.-smoothstep(.005,.215,d.y)));gl_FragColor=vec4(c,1.);');
  const H=7.6, rig=new T.Group(),hull=new T.Group(),joints=[],jets=[],wings=[];
  let gear,exitAtLanding=false,stride=0,walk=0,focus=0;
- const roofs=new Float32Array(720*512);
+ const roofs=new Float32Array(720*512),lowRoofs=new Float32Array(720*512);
  let ready=false,loading=false,phase='',age=0,thrust=0,heading=0,yawRate=0,bank=0,lean=0,front=false,orbit=0;
  let home,goal,power=0,engine,accel=false,flightTime=0,zoom=1,eyeLift=0;
  const ease=(a,b,x)=>{const u=clamp((x-a)/(b-a),0,1);return u*u*(3-2*u)};
@@ -10010,33 +10120,43 @@ const mech=(()=>{
  function scan(){
   const b=new T.Box3(),m=new T.Matrix4();
   for(const obj of fixed){
+   if(/^leaf[LR]/.test(obj.name))continue; // Access rails are animated, gateBlocks tests the current opening.
    if(!obj.geometry.boundingBox)obj.geometry.computeBoundingBox();
    obj.updateWorldMatrix(true,false);
    for(let i=0;i<(obj.isInstancedMesh?obj.count:1);i++){
     if(obj.isInstancedMesh){obj.getMatrixAt(i,m);m.premultiply(obj.matrixWorld)}else m.copy(obj.matrixWorld);
     b.copy(obj.geometry.boundingBox).applyMatrix4(m);
     if(b.max.y<.4||b.max.y>95||b.max.x-b.min.x>165||b.max.z-b.min.z>168)continue;
+    // The Blender arch is a single mesh. Its box covers the walkway, but its
+    // actual columns have separate solid colliders at x = ±8.22 and ±15.6.
+    const overhead=obj.name.startsWith('Blender · gate|')||
+     b.min.y>apronY+H+.2&&b.min.z>129&&b.max.z<160;
     const l=max(0,floor(b.min.x)+470),r=min(719,floor(b.max.x)+470);
     for(let z=max(0,floor(b.min.z)+265);z<=min(511,floor(b.max.z)+265);z++){
-     for(let x=l;x<=r;x++)roofs[z*720+x]=max(roofs[z*720+x],b.max.y)
+     for(let x=l;x<=r;x++){
+      const i=z*720+x;roofs[i]=max(roofs[i],b.max.y);
+      if(!overhead)lowRoofs[i]=max(lowRoofs[i],b.max.y)
+     }
     }
    }
   }
  }
- function top(x,z,pad=3){
+ function top(x,z,pad=3,walkUnder=false){
+  const map=walkUnder&&abs(x)<5.32&&z>132&&z<158?lowRoofs:roofs;
   let h=ground(x,z,.05);
   for(let i=floor(x)-pad;i<=floor(x)+pad;i++){
    for(let j=floor(z)-pad;j<=floor(z)+pad;j++){
-    const roof=roofs[(j+265)*720+i+470];
-    if(roof>h&&!blast.contains(i+.5,roof,j+.5))h=roof
+    if(i< -470||i>=250||j< -265||j>=247)continue;
+    const roof=map[(j+265)*720+i+470];
+    if(roof>h&&!blast.broken(i+.5,j+.5)&&!blast.contains(i+.5,roof,j+.5))h=roof
    }
   }
   return h
  }
- function site(x,z,margin=2){
-  if(x< -442||x>204||z< -196||z>190||bounds(x,z))return;
+ function site(x,z,margin=2,walking=false){
+  if(x< -442||x>204||z< -196||z>190||bounds(x,z)&&!blast.broken(x,z))return;
   const y=ground(x,z,.05),body={x,y,z,ground:true,fly:false};
-  if(top(x,z,margin)>y+.67||!can(x,z,body,.55,2))return;
+  if(top(x,z,margin,walking)>y+.67||!can(x,z,body,.55,2))return;
   for(let i=0;i<8;i++){
    const u=x+cos(i*PI/4)*margin,v=z+sin(i*PI/4)*margin;
    if(abs(ground(u,v,y)-y)>.54||!can(u,v,body,.16,1.75))return
@@ -10076,7 +10196,7 @@ const mech=(()=>{
   const put=(n,i,v)=>{indices[n]=i;weights[n]=v};
   for(let i=0;i<pos.count;i++){
    const x=pos.getX(i)/H,y=pos.getY(i)/H,z=pos.getZ(i)/H,u=abs(x),k=i*4;
-   if(kit&&kit.slot[i]){put(k,kit.slot[i]===10?0:kit.slot[i],1);continue}
+   if(kit&&kit.slot[i]){put(k,kit.slot[i]>=10?0:kit.slot[i],1);continue}
    // Exclude the long shield, rifle, and the two rear vanes from knee motion.
    const shield=x<-.31&&y>-.29&&z>-.12;
    const leg=(shield?0:1)*(1-ease(-.14,-.044,y))*(1-ease(.155,.225,z))*ease(-.19,-.132,z);
@@ -10169,7 +10289,7 @@ const mech=(()=>{
    const {scene:asset}=await new CastLoader().parseAsync(bytes.buffer,'');
    const mesh=asset.getObjectByProperty('isMesh',true);
    if(!mesh)throw Error('机甲文件中未找到网格');
-   scan();buildFrame(mesh);gear=makeGear(rig,hull,H,mesh.material,top);ready=true
+   scan();buildFrame(mesh);gear=makeGear(rig,hull,H,mesh.material,(x,z,pad)=>top(x,z,pad,phase==='地面'));ready=true
   })();
   return loading
  }
@@ -10205,6 +10325,7 @@ const mech=(()=>{
  function flight(){
   if(!phase||phase==='加载')return;
   if(phase!=='地面'){land(false);return}
+  if(top(P.x,P.z,1)>P.y+.67){toast('上方有遮挡，请走到空旷处起飞');return}
   home={x:P.x,y:P.y,z:P.z};goal={...home,y:home.y+26};
   age=walk=0;phase='起飞';exitAtLanding=false;P.vx=P.vz=P.v=0;
   $('flightLabel').textContent='着陆';$('exitLabel').textContent='离机';
@@ -10237,7 +10358,7 @@ const mech=(()=>{
    console.error(e);loading=false;if(version===v){finish(home);toast('机甲载入失败，已返回漫游')}return
   }
   if(version!==v)return;
-  const spot=nearest(P.x,P.z,10);
+  const spot=site(P.x,P.z,2,true)||nearest(P.x,P.z,10);
   if(!spot){finish(home);toast('这里空间太窄，请到室外空地召唤机甲');return}
   Object.assign(P,spot,{pitch:-.115,v:0,vx:0,vz:0});home=spot;
   landed(spot);gear.reset();focus=0;age=flightTime=thrust=lean=bank=power=orbit=yawRate=0;
@@ -10266,9 +10387,10 @@ const mech=(()=>{
   if(phase==='地面'){
    const speed=(dash?42:speedy?10:5.6)/max(1,hypot(right,forward));
    const u=(c*right+s*forward)*speed*dt,w=(s*right-c*forward)*speed*dt;
+   const walkTo=(x,z)=>site(x,z,2,true);
    let next;
    if(abs(u)+abs(w)>.0001){
-    next=site(P.x+u,P.z+w,1)||abs(u)>.0001&&site(P.x+u,P.z,1)||abs(w)>.0001&&site(P.x,P.z+w,1);
+    next=walkTo(P.x+u,P.z+w)||abs(u)>.0001&&walkTo(P.x+u,P.z)||abs(w)>.0001&&walkTo(P.x,P.z+w);
     if(next&&abs(next.y-P.y)>.4)next=null
    }
    P.vx=next?(next.x-P.x)/dt:0;P.vz=next?(next.z-P.z)/dt:0;
@@ -10310,7 +10432,11 @@ const mech=(()=>{
     let a=i*.095;
     target=max(target,top(x+P.vx*a,z+P.vz*a)+1.45-i*.55)
    }
-   if(P.y>=minimum-.04){P.x=x;P.z=z}
+   if(P.y>=minimum-.04){
+    if((x<=-444&&P.vx<0)||(x>=206&&P.vx>0))P.vx=0;
+    if((z<=-198&&P.vz<0)||(z>=194&&P.vz>0))P.vz=0;
+    P.x=x;P.z=z
+   }
    P.y=clamp(P.y+max(P.v,min(36,(target-P.y)/dt))*dt,ground(P.x,P.z,.05)+1.42,360);
    if(P.y<=minimum+.005&&P.v<0||P.y>=360&&P.v>0)P.v=0
   }
@@ -10345,29 +10471,34 @@ const mech=(()=>{
    plume.scale.set(.86+power*.19,max(.02,energy*float*(small?.78:1.38)),.86+power*.19);
    halo.material.opacity=float*(.71+.22*sin(t*16+sign))
   }
+  const a=P.yaw+orbit,theta=P.pitch;
   if(phase==='地面'){
-   const wave=sin(stride),lift=abs(cos(stride));
-   hull.position.y=lift*.075*walk;
+   const wave=sin(stride);
+   hull.position.y=-.077*wave*wave*walk*walk;
    hull.rotation.y=.044*walk*wave;
    for(const {hip,knee,foot,s} of joints){
-    const flex=max(0,cos(stride)*s)*.54*walk;
+    const flex=max(0,cos(stride)*s)*.75*walk;
     hip.rotation.x=s*.247*wave*walk+flex*.48;
     knee.rotation.x=-flex;foot.rotation.x=-hip.rotation.x+flex
    }
   }else hull.position.y=0;
   for(const {plume,halo} of jets)plume.visible=halo.visible=float>.01;
   focus=mix(focus,!front&&gear.aim?1:0,smooth(14,dt));
-  const a=P.yaw+orbit,theta=P.pitch,dist=max(13.25,9.8/camera.aspect)*(1+power*.14)*zoom;
-  const side=(front?0:1)*(camera.aspect<.78?1.48:2.74);
-  const anchor=new V(P.x+cos(a)*side,rig.position.y+1.16+focus*.45,P.z+sin(a)*side);
+  const portrait=camera.aspect<.78;
+  const dist=max(15.35,12.3/camera.aspect)*(1+power*.14)*zoom;
+  const side=cos(orbit*.5)*(portrait?2.93+focus*.12:2.96+focus*.86);
+  const anchor=new V(P.x+cos(a)*side,rig.position.y+(front?0:.51)+focus*.95,P.z+sin(a)*side);
   const back=new V(-sin(a)*cos(theta),-sin(theta),cos(a)*cos(theta));
   camera.position.copy(anchor).addScaledVector(back,dist);
   let lift=0;
   for(let i=3;i<=14;i++){
    const k=i/14,x=anchor.x+back.x*dist*k,z=anchor.z+back.z*dist*k;
-   lift=max(lift,(top(x,z,0)+1.35-anchor.y)/k-back.y*dist)
+   const under=phase==='地面'&&anchor.y+back.y*dist*k<apronY+H+.25;
+   lift=max(lift,(top(x,z,0,under)+1.35-anchor.y)/k-back.y*dist)
   }
-  eyeLift=max(lift,eyeLift-.54);camera.position.y+=min(eyeLift,dist*1.72);
+  // Limit stored lift too. After repair a nearby wall can briefly push the
+  // chase camera up. Release that offset at the same speed on every device.
+  eyeLift=min(dist*1.72,max(lift,eyeLift-32.4*dt));camera.position.y+=eyeLift;
   camera.lookAt(anchor);camera.rotateZ(bank*.087);
   const fov=58+power*8-focus*15;
   if(abs(camera.fov-fov)>.08){camera.fov=fov;camera.updateProjectionMatrix()}
@@ -10380,7 +10511,24 @@ const mech=(()=>{
   volume(popup||document.hidden?0:thrust);
   if(h<15&&nframes%4===0)renderer.shadowMap.needsUpdate=true
  }
+ function repair(){
+  if(!rig.visible||popup)return;
+  gear.disarm();resetKeys();
+  const changed=blast.sections||blast.size;
+  frog.restore();
+  if(!changed)return;
+  eyeLift=0;
+  if(phase==='地面'){
+   const spot=site(P.x,P.z,2,true)||nearest(P.x,P.z,70);
+   if(spot)landed(spot);
+   else{flight();phase='巡航';P.y=top(P.x,P.z)+2}
+  }else{
+   if(phase==='降落'||phase==='起飞')phase='巡航';
+   P.v=0;P.y=max(P.y,top(P.x,P.z)+1.52)
+  }
+ }
  function bind(){
+  $('mechRepair').onclick=repair;
   $('mechStart').onclick=$('mechCall').onclick=toggle;
   $('mechExit').onclick=toggle;$('mechFlight').onclick=flight;$('mechCamera').onclick=view;
   const button=$('mechRun');
@@ -10393,10 +10541,11 @@ const mech=(()=>{
   },{passive:false})
  }
  function input(k){
+  if(k==='KeyU'){repair();return true}
   if(k==='Space'&&phase==='地面'){flight();return true}
   if(k==='KeyQ'&&phase==='地面')k='KeyX';
   if(!gear||!rig.visible)return false;
-  if(front&&['KeyE','KeyR','KeyX','Digit4','KeyN'].includes(k))view();
+  if(front&&['KeyE','KeyR','KeyX','Digit4','KeyN','FireMouse','AimMouse','FireTouch'].includes(k))view();
   return gear.input(k)
  }
  return {bind,step,pose,toggle,land,flight,input,view,cancel,get on(){return !!phase},get phase(){return phase}}
@@ -12070,9 +12219,12 @@ const frog=(()=>{
  const marks=Array.from({length:64},()=>new T.Vector4(0,0,0,0)),parts=[],bolts=[];
  let maskN=0,maskIndex=0,rumble=0;
  const ray=new T.Raycaster(),zero=new T.Vector2();
- const head='varying vec3 hitP;\n',frag='uniform vec4 holes[64];uniform int numHoles;\n';
+ const head='varying vec3 hitP;\n',frag='uniform vec4 holes[64];uniform int numHoles;uniform sampler2D suitTiles;\n';
  const count={value:0};
  const crater=`
+  vec2 suitCellUV=(floor(hitP.xz)+vec2(470.5,265.5))/vec2(720.,512.);
+  float ashEdge=texture2D(suitTiles,suitCellUV).r;
+  if(ashEdge>.99)discard;
   float dGate=20.;
   for(int k=0;k<64;k++){
     if(k>=numHoles)break;
@@ -12087,12 +12239,17 @@ const frog=(()=>{
  `;
  function masked(original,depth=false){
   const m=original.clone(),k=original.customProgramCacheKey();
-  m.customProgramCacheKey=()=>k+'-fragment-3';
+  if(!depth&&!m.transparent)m.side=T.DoubleSide;
+  m.customProgramCacheKey=()=>k+'-fragment-5';
   m.onBeforeCompile=(s,r)=>{
-   original.onBeforeCompile(s,r);s.uniforms.holes={value:marks};s.uniforms.numHoles=count;
+   original.onBeforeCompile(s,r);s.uniforms.holes={value:marks};s.uniforms.numHoles=count;s.uniforms.suitTiles={value:blast.damageMap};
    s.vertexShader=head+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nhitP=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;');
    s.fragmentShader=head+frag+s.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\n'+crater);
    if(!depth)s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
+    if(ashEdge>.01){
+     float dust=fract(sin(dot(floor(hitP*5.),vec3(6.32,9.03,12.51)))*17934.2);
+     outgoingLight=mix(outgoingLight,vec3(.042,.033,.03)*dust,min(.9,ashEdge*1.65));
+    }
     if(dGate<1.51){
      float soot=.13+.87*smoothstep(.9,1.48,dGate);
      float grit=fract(sin(dot(floor(hitP*36.),vec3(4.82,13.6,11.52)))*132.57);
@@ -12126,10 +12283,14 @@ const frog=(()=>{
   }
   sync()
  }
- function fracture(p,r){
+ function fracture(p,r,vertical=false){
+  const closest=vec();
   cells(p.x-r,p.z-r,p.x+r,p.z+r,k=>{
    for(const {row,box} of spatial.get(k)||[]){
-    if(changed.has(row)||box.distanceToPoint(p)>r)continue;
+    if(changed.has(row))continue;
+    box.clampPoint(p,closest);
+    if(vertical)closest.y=p.y;
+    if(closest.distanceToSquared(p)>r*r)continue;
     const [o,m,,,depth]=row;
     o.material=(row[2]??=masked(m));o.customDepthMaterial=depth;changed.add(row)
    }
@@ -12147,7 +12308,7 @@ const frog=(()=>{
   changed.clear();refreshDials();renderer.shadowMap.needsUpdate=true
  }
  function cutAway(p){
-  if(blast.contains(p.x,p.y,p.z))return true;
+  if(blast.broken(p.x,p.z)||blast.contains(p.x,p.y,p.z))return true;
   if(!maskN)return false;
   const x=p.x,y=p.y,z=p.z;
   const rough=.068*sin(2.6*x+4.1*y+2.2*z)+.052*cos(-5.6*x+4.32*y+.32*z)+.03*cos(10*x)*sin(19*y);
@@ -12177,6 +12338,20 @@ const frog=(()=>{
    })
   }
   return target
+ }
+ // Resolve hits on real triangles of the campus, including overhangs and holes.
+ function traceWall(origin,dir,range){
+  ray.set(origin,dir);ray.far=range;
+  const p=nearestWall();
+  if(!p)return null;
+  if(dir.y<0){
+   const sample=vec();
+   for(let a=.4;a<ray.far-.1;a+=.65){
+    ray.ray.at(a,sample);
+    if(sample.y<=ground(sample.x,sample.z,.05))return null
+   }
+  }
+  return p
  }
  const chips=new T.DodecahedronGeometry(1,0),pebble=new T.IcosahedronGeometry(1,0);
  const pulseMap=paint(128,128,g=>{
@@ -12230,11 +12405,63 @@ const frog=(()=>{
    parts.push({o:ob,v:vec(sin(a)*sp,cos(a)*sp+2,rnd(-.34,.93)*sp),d,age:0,ttl:hot?rnd(.28,.73):rnd(5.3,8.4),kind:hot?'spark':'chip',roll:rnd(1.2,10),b:0})
   }
  }
+ // Short, pooled-material effects so a stream of shots cannot fill the scene.
+ let nextBreak=0;
+ // A solid building has facade panels on both sides of a single collider.
+ // Take out one continuous slice so its floor plates and collision match.
+ function sectionSpan(p){
+  let best=1.65,span;
+  for(const c of colliders){
+   const [x0,x1,z0,z1,lo,hi]=c,w=x1-x0,d=z1-z0;
+   if(hi-lo<3.2||min(w,d)<3.2||min(w,d)>35||p.y<lo-.6||p.y>hi+2)continue;
+   const dist=hypot(p.x-clamp(p.x,x0,x1),p.z-clamp(p.z,z0,z1));
+   if(dist>=best)continue;
+   best=dist;
+   span=w>=d?[p.x,p.x,min(z0,p.z),max(z1,p.z)]:[min(x0,p.x),max(x1,p.x),p.z,p.z]
+  }
+  return span
+ }
+ function breakWall(p,r){
+  const span=sectionSpan(p);
+  if(!blast.disassemble(p,r,span))return false;
+  if(span){
+   const [x0,x1,z0,z1]=span;
+   fracture(vec((x0+x1)/2,p.y,(z0+z1)/2),max(x1-x0,z1-z0)/2+r+2.1,true)
+  }else fracture(p,r+2.1,true);
+  refreshDials();
+  if(ac&&!muted&&ac.currentTime>=nextBreak){
+   concreteImpact(ac,master,p.distanceTo(camera.position));nextBreak=ac.currentTime+.21
+  }
+  glowLamp.position.copy(p);glowLamp.intensity=min(340,70*r);
+  if(parts.length<190){
+   puff(p,vec(),min(13,2.36*r),.235,0xffb862,true);
+   const n=min(20,Math.ceil(r*2.6));
+   for(let j=0;j<n;j++){
+    const u=vec(rnd(-1,1),rnd(-.75,1),rnd(-1,1)),pos=p.clone().addScaledVector(u,.57*r);
+    if(j%5===0)puff(pos,vec(0,1.64,0),min(8,r*1.64),1.14,0x756e69,false,1);
+    const d=rnd(.074,.31),o=piece(scene,j%2?pebble:chips,pick(stoneColors),pos.x,pos.y,pos.z,d,d*.71,d*.85);
+    o.castShadow=false;
+    parts.push({o,v:u.multiplyScalar(5.1).add(vec(0,2.8,0)),d,age:0,ttl:rnd(.81,1.93),kind:'chip',roll:rnd(1.4,10),b:0})
+   }
+  }
+  return true
+ }
  function restore(silent=false){
-  strike.clear();
+  const wasOpen=blast.broken(P.x,P.z);
+  blast.rebuild();strike.clear();
   for(let q of [...bolts,...parts]){scene.remove(q.o);if(q.o.isSprite)q.o.material.dispose()}
   parts.length=bolts.length=maskN=maskIndex=count.value=0;glowLamp.intensity=rumble=kick=cool=0;
-  mend();if(!silent)toast('已复原',980)
+  mend();
+  if(wasOpen&&!P.fly&&!ride&&!can(P.x,P.z)){
+   // If a restored wall surrounds the avatar, move to the nearest walkable tile.
+   outer:for(let r=1;r<85;r++)for(let k=0;k<24;k++){
+    const x=P.x+r*cos(k*TAU/24),z=P.z+r*sin(k*TAU/24),y=ground(x,z,.05);
+    if(!bounds(x,z)&&can(x,z,{x,y,z,ground:true,fly:false})){
+     Object.assign(P,{x,y,z,v:0,vx:0,vz:0});break outer
+    }
+   }
+  }
+  if(!silent)toast('已复原',980)
  }
  function aim(){
   camera.updateMatrixWorld();ray.setFromCamera(zero,camera);ray.far=130;
@@ -12525,7 +12752,10 @@ const frog=(()=>{
  }
  function tick(dt){
   if(ride)updateMotor();
-  if(!activeF||!active||P.fly){family.crew.visible=false;return}
+  if(!activeF||!active||P.fly){
+   if(active&&P.fly&&!popup&&(parts.length||bolts.length||glowLamp.intensity>.01))particles(dt);
+   family.crew.visible=false;return
+  }
   if(popup)dt=0;
   nowT+=dt;if(demo>=0)sampleTrack(dt);
   particles(dt);pose(dt);
@@ -12547,7 +12777,7 @@ const frog=(()=>{
   const p=cart.position;
   if(!ride)p.y=ground(p.x,p.z,p.y)
  }
- return {init,tick,sync,hold,fire,transmitter,restCart,locate,hitAt:impact,ping:()=>sfx(false),mount,carStep,chassis,startDrive,mode,toggle,startFrog,playSample,stopSample,restore,leaveCar,beginTrip,tripStep,
+ return {init,tick,sync,hold,fire,transmitter,restCart,locate,traceWall,breakWall,hitAt:impact,ping:()=>sfx(false),mount,carStep,chassis,startDrive,mode,toggle,startFrog,playSample,stopSample,restore,leaveCar,beginTrip,tripStep,
   get on(){return activeF},get riding(){return ride},get watching(){return demo>=0},
   stats:()=>[maskN,bolts.length,parts.length,armed,gateLast,follow,demo,ride],
   contacts:gait.contacts,actor,cart}
@@ -12740,6 +12970,7 @@ function onStair(x,z){return x>60&&x<68&&z>=-151&&z< -141}
 function ground(x,z,y){return blast.height(x,z,y)}
 function campusHeight(x,z,y){
  if(bounds(x,z)){
+ if(blast.broken(x,z))return .05;
  let dy=0;
  if(onStair(x,z))dy=(x>=64?1:-1)*clamp((-141-z)/7,0,1)*story/2;
  return clamp(Math.round((y-dy)/story)*story+dy,0,4*story)
@@ -12786,6 +13017,7 @@ function can(x,z,body=P,pad=.205,head=1.66){
  if(onStair(x,z)&&x>=64&&body.y>story*4-.3&&z< -141.22)return false;
  let y=ground(x,z,body.y);if(!body.fly&&body.ground&&body.y-y>.42)return false;if(y>body.y+.31||body.y>1.55&&!bounds(x,z)&&bounds(body.x,body.z))return false;
  if(onStair(x,z)&&abs(x-64)<.32&&z> -148.46)return false;
+ if(blast.broken(x,z))return true;
  let cs=grid.get(floor(x/6)*1000+floor(z/6));
  if(cs)for(let c of cs){
  if(body.y+.13>=c[5]||body.y+head<=c[4])continue;
@@ -13032,7 +13264,7 @@ function weatherOpen(){
 }
 function help(){
  if(popup==='help'){closeModal();return}
- const ops=[['召唤机甲 / 着陆离机','Z'],['机甲起飞 / 着陆驻留','F'],['步枪 / 双刀 / 火神炮','1 / 2 / 3'],['开火或挥刀 / 举枪瞄准','左键或 R / 右键或 E'],['肩刀突击 / 十发浮游导弹','X / 4'],['光束屏障 / 超音速飞行','B / 屏障 + Shift + W'],['陪练靶机','N'],['机甲上升 / 下降 / 加速','空格  /  Q  /  Shift'],['机甲正面 / 跟随视角','V'],['机甲镜头远近','鼠标滚轮'],['选择角色 / 快捷切换','J  /  数字 1–5'],['单人拍照 / 保存照片','K  /  P'],['遥控器 / 火箭筒','X 切换'],['标定 / 确认发射','左键或 R  /  回车'],['半径微调 / 预设档位','滚轮或 ±  /  数字 1–3'],['跳至命中 / 返回漫游','空格'],['取消召唤 / 复原','Esc  /  U'],['第三视角 / 第一视角','V 切换视角'],['发射 / 收起 / 修复','左键或 R  /  Q  /  U 键'],['自动乘车 / 上下车','C 去球场  /  E 上下车'],['自由驾驶','B 驾车  /  鼠标转向'],['油门 / 制动 / 倒车','W  /  空格  /  S'],['调节限速','滚轮或 + 和 −'],['移动 / 环顾','W A S D  /  鼠标或方向键'],['跑步 / 跳跃','Shift  /  空格'],['打开地图 / 天气','M  /  T'],['飞行 / 上升 / 下降','F  /  空格  /  Q'],['切换画质','G'],['拍照 / 隐藏界面','P  /  H'],['释放鼠标 / 继续','Esc  /  点击画面']];
+ const ops=[['召唤机甲 / 着陆离机','Z'],['机甲起飞 / 着陆驻留','F'],['步枪 / 双刀 / 火神炮','1 / 2 / 3'],['开火或挥刀 / 举枪瞄准','左键或 R / 右键或 E'],['肩刀突击 / 十发浮游导弹','X / 4'],['光束屏障 / 超音速飞行','B / 屏障 + Shift + W'],['陪练靶机与建筑保护','N'],['机甲模式复原场景','U'],['机甲上升 / 下降 / 加速','空格  /  Q  /  Shift'],['机甲正面 / 跟随视角','V'],['机甲镜头远近','鼠标滚轮'],['选择角色 / 快捷切换','J  /  数字 1–5'],['单人拍照 / 保存照片','K  /  P'],['遥控器 / 火箭筒','X 切换'],['标定 / 确认发射','左键或 R  /  回车'],['半径微调 / 预设档位','滚轮或 ±  /  数字 1–3'],['跳至命中 / 返回漫游','空格'],['取消召唤 / 复原','Esc  /  U'],['第三视角 / 第一视角','V 切换视角'],['发射 / 收起 / 修复','左键或 R  /  Q  /  U 键'],['自动乘车 / 上下车','C 去球场  /  E 上下车'],['自由驾驶','B 驾车  /  鼠标转向'],['油门 / 制动 / 倒车','W  /  空格  /  S'],['调节限速','滚轮或 + 和 −'],['移动 / 环顾','W A S D  /  鼠标或方向键'],['跑步 / 跳跃','Shift  /  空格'],['打开地图 / 天气','M  /  T'],['飞行 / 上升 / 下降','F  /  空格  /  Q'],['切换画质','G'],['拍照 / 隐藏界面','P  /  H'],['释放鼠标 / 继续','Esc  /  点击画面']];
  modal('help','漫游指南','CONTROLS',ops.map(([a,b])=>'<div class="row">'+a+'<span>'+b+'</span></div>').join('')+'<p class="note">进北门门禁左转，沿平路走到球场围网，右转下坡。五个角色都可以使用道具，按 U 或切回步行复原。从高三楼下正门进入，走右手边的楼梯，经过平台折返即可上楼。触屏用左侧摇杆移动、右侧滑动环顾，点击小地图换地点。</p><div class="row"><button class="chip" id="back">返回封面</button><button class="chip" id="again">前往正门</button></div>');
  $('again').onclick=()=>start(0);$('back').onclick=()=>{mech.cancel();endGuide();frog.mode(false);active=false;closeModal(false);$('intro').hidden=false;$('hud').hidden=true;$('tools').hidden=false;unlock()}
 }
@@ -13145,7 +13377,7 @@ function frame(now){
  camera.position.set(1.3*sin(secs*.155)-1,5.33+.28*sin(secs*.24),144+max(42,17/d+19));
  camera.lookAt(0,9.64,144)
  }
- moveAccess(active&&!P.fly?gateTravel(P.x,P.z):0);
+ moveAccess(active&&(!P.fly||mech.phase==='地面'||mech.on&&P.y<apronY+3)?gateTravel(P.x,P.z):0);
  scene.fog.density=climates[weather][8]*(1-.78*clamp((camera.position.y-20)/149,0,1));
  dome.position.copy(camera.position);skyU.time.value=secs;
  let a=camera.position,camX=Math.round(a.x/7)*7,camZ=Math.round(a.z/7)*7;
