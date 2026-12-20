@@ -1,0 +1,7 @@
+# Windows 友好：仓库内存 LF，工作区检出 CRLF
+* text=auto eol=crlf
+
+# 构建产物与图片按二进制处理，避免换行符改写导致体积翻倍或校验失败
+index.html -text -diff
+*.jpg binary
+*.png binary

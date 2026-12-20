@@ -1,0 +1,15 @@
+# 系统与编辑器杂项
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+.vscode/
+.idea/
+
+# 工程中间产物（如需提交源码再单独放行）
+node_modules/
+*.blend
+*.blend1
+*.npy
+*.f32
+__pycache__/
